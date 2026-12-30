@@ -3,6 +3,8 @@ import uuid
 from unittest.mock import MagicMock, patch
 from sqlalchemy import text
 
+from app.core.config import settings
+from app.core.rate_limit import ai_rate_limiter
 from app.services.agent_service import MAX_TOOL_STEPS
 
 
@@ -301,3 +303,50 @@ def test_agent_limits_tool_call_steps(client):
     assert body["steps_used"] == MAX_TOOL_STEPS
     assert mock_llm_with_tools.invoke.call_count == MAX_TOOL_STEPS
     assert body["reply"] == "Stopped after tool step limit."
+
+
+def test_ai_rate_limit_is_per_user(client):
+    ai_rate_limiter.reset()
+    token_a, _ = _register(client, "RateUserA")
+    token_b, _ = _register(client, "RateUserB")
+    proj_a = _create_project(client, token_a, "Rate Proj A")
+    proj_b = _create_project(client, token_b, "Rate Proj B")
+
+    reply_msg = MagicMock()
+    reply_msg.tool_calls = []
+    reply_msg.content = "OK"
+
+    mock_llm_with_tools = MagicMock()
+    mock_llm_with_tools.invoke.return_value = reply_msg
+    mock_base_llm = MagicMock()
+    mock_base_llm.bind_tools.return_value = mock_llm_with_tools
+
+    with patch.object(settings, "AI_RATE_LIMIT_REQUESTS", 2), patch.object(
+        settings, "AI_RATE_LIMIT_WINDOW_SECONDS", 60
+    ), patch("app.services.ai_service._get_llm", return_value=mock_base_llm):
+        for _ in range(2):
+            r = client.post(
+                f"/api/projects/{proj_a}/ai/chat",
+                json={"message": "Hello"},
+                headers={"Authorization": f"Bearer {token_a}"},
+            )
+            assert r.status_code == 200
+
+        # 3rd request from User A is rate-limited
+        blocked = client.post(
+            f"/api/projects/{proj_a}/ai/chat",
+            json={"message": "Hello again"},
+            headers={"Authorization": f"Bearer {token_a}"},
+        )
+        assert blocked.status_code == 429
+        assert "Retry-After" in blocked.headers
+
+        # User B has an independent quota and succeeds
+        other_user_res = client.post(
+            f"/api/projects/{proj_b}/ai/chat",
+            json={"message": "Hello from B"},
+            headers={"Authorization": f"Bearer {token_b}"},
+        )
+        assert other_user_res.status_code == 200
+
+    ai_rate_limiter.reset()

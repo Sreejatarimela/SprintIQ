@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.rate_limit import enforce_ai_rate_limit
 from app.dependencies.auth import get_current_user, require_project_member
 from app.models.project import ProjectMember
 from app.models.user import User
@@ -28,6 +29,7 @@ def generate_backlog(
     project_id: uuid.UUID,
     payload: GenerateBacklogRequest,
     _: ProjectMember = Depends(require_project_member),
+    _rate_limit: None = Depends(enforce_ai_rate_limit),
 ):
     return ai_service.generate_backlog(payload.description)
 
@@ -51,6 +53,7 @@ def chat_with_assistant(
     project_id: uuid.UUID,
     payload: ChatRequest,
     _: ProjectMember = Depends(require_project_member),
+    _rate_limit: None = Depends(enforce_ai_rate_limit),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
