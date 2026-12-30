@@ -4,7 +4,9 @@ import client from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import Navbar from "../components/Navbar";
 import KanbanBoard from "../components/KanbanBoard";
-import { ArrowLeft, UserPlus, Trash2, Plus } from "lucide-react";
+import BacklogReviewModal from "../components/BacklogReviewModal";
+import AiChatPanel from "../components/AiChatPanel";
+import { ArrowLeft, UserPlus, Trash2, Plus, Sparkles, Search } from "lucide-react";
 
 export default function ProjectPage() {
   const { id } = useParams();
@@ -21,6 +23,14 @@ export default function ProjectPage() {
   const [storyTitle, setStoryTitle] = useState("");
   const [selectedEpicId, setSelectedEpicId] = useState("");
   const [storyPriority, setStoryPriority] = useState("MEDIUM");
+
+  const [aiDescription, setAiDescription] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiProposal, setAiProposal] = useState(null);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState(null);
+  const [searching, setSearching] = useState(false);
 
   const loadData = async () => {
     try {
@@ -115,6 +125,45 @@ export default function ProjectPage() {
     const endpoint = type === "story" ? "stories" : "subtasks";
     await client.delete(`/api/projects/${id}/${endpoint}/${itemId}`);
     loadData();
+  };
+
+  const handleGenerateBacklog = async (e) => {
+    e.preventDefault();
+    setError("");
+    setAiLoading(true);
+    try {
+      const res = await client.post(`/api/projects/${id}/ai/generate-backlog`, {
+        description: aiDescription,
+      });
+      setAiProposal(res.data);
+    } catch (err) {
+      setError(err.response?.data?.detail || "AI backlog generation failed");
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleSaveApprovedBacklog = async (approvedPayload) => {
+    await client.post(`/api/projects/${id}/ai/save-backlog`, approvedPayload);
+    setAiProposal(null);
+    setAiDescription("");
+    loadData();
+  };
+
+  const handleSearchTasks = async (e) => {
+    e.preventDefault();
+    setError("");
+    setSearching(true);
+    try {
+      const res = await client.get(`/api/projects/${id}/backlog/search`, {
+        params: searchQuery.trim() ? { q: searchQuery.trim() } : {},
+      });
+      setSearchResults(res.data);
+    } catch (err) {
+      setError(err.response?.data?.detail || "Search failed");
+    } finally {
+      setSearching(false);
+    }
   };
 
   if (loading) {
@@ -231,6 +280,100 @@ export default function ProjectPage() {
           </form>
         </div>
 
+        <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+          <h3 className="font-semibold text-sm text-slate-900 flex items-center gap-1.5">
+            <Sparkles className="w-4 h-4 text-indigo-600" />
+            AI Backlog Generator
+          </h3>
+          <form onSubmit={handleGenerateBacklog} className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              required
+              minLength={10}
+              value={aiDescription}
+              onChange={(e) => setAiDescription(e.target.value)}
+              placeholder="Describe what you want to build (min 10 chars)..."
+              className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <button
+              type="submit"
+              disabled={aiLoading}
+              className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg inline-flex items-center justify-center gap-1.5"
+            >
+              <Sparkles className="w-4 h-4" />
+              {aiLoading ? "Generating..." : "Generate Backlog"}
+            </button>
+          </form>
+        </section>
+
+        <AiChatPanel
+          projectId={id}
+          onReviewBacklog={setAiProposal}
+          onStatusConfirmed={loadData}
+        />
+
+        <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+          <form onSubmit={handleSearchTasks} className="flex flex-wrap gap-2 items-center">
+            <Search className="w-4 h-4 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search project tasks (supports fuzzy matching)..."
+              className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+            />
+            <button
+              type="submit"
+              disabled={searching}
+              className="bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white text-sm px-3 py-1.5 rounded-lg"
+            >
+              {searching ? "Searching..." : "Search"}
+            </button>
+            {searchResults !== null && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchResults(null);
+                  setSearchQuery("");
+                }}
+                className="text-xs text-slate-500 hover:text-slate-800 px-2 py-1"
+              >
+                Clear
+              </button>
+            )}
+          </form>
+
+          {searchResults !== null && (
+            <div className="space-y-1.5 pt-1">
+              {searchResults.length === 0 ? (
+                <p className="text-xs text-slate-500">No matching tasks found.</p>
+              ) : (
+                searchResults.map((item) => (
+                  <div
+                    key={`${item.task_type}-${item.task_id}`}
+                    className="flex items-center justify-between text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-2"
+                  >
+                    <div>
+                      <span className="font-semibold text-slate-800">{item.title}</span>{" "}
+                      <span className="text-slate-500">
+                        ({item.task_type} in {item.epic_title})
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700">
+                        {item.status}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                        {item.priority}
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </section>
+
         <KanbanBoard
           epics={epics}
           members={project?.members || []}
@@ -273,6 +416,14 @@ export default function ProjectPage() {
           )}
         </section>
       </main>
+
+      {aiProposal && (
+        <BacklogReviewModal
+          proposal={aiProposal}
+          onClose={() => setAiProposal(null)}
+          onSave={handleSaveApprovedBacklog}
+        />
+      )}
     </div>
   );
 }
