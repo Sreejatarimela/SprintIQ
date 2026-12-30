@@ -1,10 +1,13 @@
 import uuid
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.dependencies.auth import require_project_member
+from app.dependencies.auth import get_current_user, require_project_member
+from app.models.backlog import Priority, TaskStatus
 from app.models.project import ProjectMember
+from app.models.user import User
+from app.schemas.ai import TaskSearchResult
 from app.schemas.backlog import (
     EpicCreate,
     EpicUpdate,
@@ -16,9 +19,31 @@ from app.schemas.backlog import (
     SubtaskUpdate,
     SubtaskResponse,
 )
-from app.services import backlog_service
+from app.services import backlog_service, search_service
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["Backlog"])
+
+
+@router.get("/backlog/search", response_model=list[TaskSearchResult])
+def search_backlog(
+    project_id: uuid.UUID,
+    q: str | None = Query(default=None, max_length=200),
+    status: TaskStatus | None = Query(default=None),
+    priority: Priority | None = Query(default=None),
+    assigned_to_me: bool = Query(default=False),
+    _: ProjectMember = Depends(require_project_member),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    assignee_id = current_user.id if assigned_to_me else None
+    return search_service.search_project_tasks(
+        db=db,
+        project_id=project_id,
+        query=q,
+        status_filter=status,
+        priority_filter=priority,
+        assignee_id=assignee_id,
+    )
 
 
 @router.get("/backlog", response_model=list[EpicResponse])
